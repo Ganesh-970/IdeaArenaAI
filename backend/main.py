@@ -341,7 +341,7 @@ async def request_password_reset(payload: PasswordResetRequest):
     now = datetime.now(timezone.utc)
     with _db() as conn:
         # Allow password reset for both normal users and the configured admin.
-        # Email ownership is still verified through the one-time code sent by Resend.
+        # Email ownership is still verified through the one-time code sent by the configured email script.
         user = conn.execute(
             "SELECT id, role FROM users WHERE email = %s", (email,)
         ).fetchone()
@@ -371,55 +371,55 @@ async def request_password_reset(payload: PasswordResetRequest):
             (email, otp_hash, datetime.fromtimestamp(now.timestamp() + PASSWORD_RESET_OTP_TTL_SECONDS, timezone.utc), now)
         )
 
-    resend_key = os.getenv("RESEND_API_KEY", "").strip()
-    email_from = os.getenv("EMAIL_FROM", "").strip()
-    if not resend_key or not email_from:
+    script_url = os.getenv("IDEAARENA_EMAIL_SCRIPT_URL", "").strip()
+    script_secret = os.getenv("IDEAARENA_EMAIL_SCRIPT_SECRET", "").strip()
+    if not script_url or not script_secret:
         print(
-            "Password reset diagnostic: missing configuration "
-            f"(RESEND_API_KEY set={bool(resend_key)}, EMAIL_FROM set={bool(email_from)})."
+            "Password reset diagnostic: missing Apps Script configuration "
+            f"(URL set={bool(script_url)}, secret set={bool(script_secret)})."
         )
+        with _db() as conn:
+            conn.execute("DELETE FROM password_reset_codes WHERE email = %s", (email,))
         return generic
 
+    email_html = (
+        "<div style='font-family:Arial,sans-serif;max-width:520px;margin:auto'>"
+        "<h2>Reset your IdeaArena password</h2>"
+        "<p>Use this verification code to continue:</p>"
+        f"<p style='font-size:32px;font-weight:700;letter-spacing:8px'>{otp}</p>"
+        "<p>This code expires in 5 minutes. If you did not request this, you can ignore this email.</p>"
+        "</div>"
+    )
+    email_text = (
+        f"Your IdeaArena password reset code is {otp}. It expires in 5 minutes. "
+        "If you did not request this, ignore this email."
+    )
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
             response = await client.post(
-                "https://api.resend.com/emails",
-                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                script_url,
                 json={
-                    "from": email_from,
-                    "to": [email],
+                    "secret": script_secret,
+                    "to": email,
                     "subject": "Your IdeaArena password reset code",
-                    "html": f"<div style='font-family:Arial,sans-serif;max-width:520px;margin:auto'><h2>Reset your IdeaArena password</h2><p>Use this verification code to continue:</p><p style='font-size:32px;font-weight:700;letter-spacing:8px'>{otp}</p><p>This code expires in 5 minutes. If you did not request this, you can ignore this email.</p></div>",
-                    "text": f"Your IdeaArena password reset code is {otp}. It expires in 5 minutes. If you did not request this, ignore this email."
-                }
+                    "html": email_html,
+                    "text": email_text,
+                },
             )
             response.raise_for_status()
             try:
-                resend_result = response.json()
-                resend_id = resend_result.get("id", "not provided") if isinstance(resend_result, dict) else "not provided"
-            except ValueError:
-                resend_id = "not provided"
-            print(f"Password reset diagnostic: Resend accepted email (HTTP {response.status_code}, id={resend_id}).")
-    except httpx.HTTPStatusError as exc:
-        # Log the provider's response, but never log request headers, API key, or OTP.
-        provider_message = (exc.response.text or "").replace("\\n", " ")[:1000]
-        print(
-            "Password reset diagnostic: Resend rejected the email "
-            f"(HTTP {exc.response.status_code}): {provider_message}"
-        )
+                script_result = response.json()
+            except ValueError as exc:
+                raise RuntimeError("Apps Script returned a non-JSON response.") from exc
+            if not isinstance(script_result, dict) or script_result.get("success") is not True:
+                raise RuntimeError("Apps Script did not confirm successful email delivery.")
+            print("Password reset diagnostic: Apps Script accepted email request.")
+    except (httpx.HTTPError, RuntimeError) as exc:
+        # Never log the OTP or the shared secret.
+        print(f"Password reset diagnostic: Apps Script email failed ({type(exc).__name__}).")
         with _db() as conn:
             conn.execute("DELETE FROM password_reset_codes WHERE email = %s", (email,))
-    except httpx.RequestError as exc:
-        print(
-            "Password reset diagnostic: could not connect to Resend "
-            f"({type(exc).__name__})."
-        )
-        with _db() as conn:
-            conn.execute("DELETE FROM password_reset_codes WHERE email = %s", (email,))
-    except httpx.HTTPError as exc:
-        print(f"Password reset diagnostic: Resend HTTP error ({type(exc).__name__}).")
-        with _db() as conn:
-            conn.execute("DELETE FROM password_reset_codes WHERE email = %s", (email,))
+
     return generic
 
 
