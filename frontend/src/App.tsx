@@ -548,6 +548,7 @@ function WebsiteChatbot() {
 }
 
 function ReportView({ report, title, language }: { report: Report; title: string; language: LanguageCode }) {
+  const contextualDatasets = Array.isArray(report.india_evidence?.contextual_datasets) ? report.india_evidence.contextual_datasets : []
   const rawSegments = Array.isArray(report.customer_segments) ? report.customer_segments : []
   const validSegments = rawSegments
     .map(segment => ({ ...segment, share_percent: Number(segment.share_percent) }))
@@ -584,20 +585,20 @@ function ReportView({ report, title, language }: { report: Report; title: string
         ? 'Found in the matched datasets'
         : 'Not found in the available datasets'}</p>
 
-      {report.india_evidence.contextual_datasets.length > 0 ? <div className="evidence-datasets">
+      {contextualDatasets.length > 0 ? <div className="evidence-datasets">
         <b>Matched Indian Datasets</b>
-        {[...report.india_evidence.contextual_datasets]
-          .sort((a, b) => a.matched_industry.localeCompare(b.matched_industry) || a.dataset.localeCompare(b.dataset))
+        {[...contextualDatasets]
+          .sort((a, b) => String(a?.matched_industry ?? '').localeCompare(String(b?.matched_industry ?? '')) || String(a?.dataset ?? '').localeCompare(String(b?.dataset ?? '')))
           .map((item, i) =>
-          <article key={`${item.dataset}-${i}`}>
-            <strong>{i + 1}. {item.dataset.replace(/_/g, ' ').replace(/\.csv$/i, '')}</strong>
+          <article key={`${String(item?.dataset ?? 'dataset')}-${i}`}>
+            <strong>{i + 1}. {String(item?.dataset ?? 'Unnamed dataset').replace(/_/g, ' ').replace(/\.csv$/i, '')}</strong>
             <div className="evidence-metadata">
-              <span><b>Matched industry</b>{item.matched_industry || 'Not specified'}</span>
-              <span><b>Evidence type</b>{item.evidence_type?.replace(/_/g, ' ') || 'Contextual data'}</span>
+              <span><b>Matched industry</b>{String(item.matched_industry ?? 'Not specified')}</span>
+              <span><b>Evidence type</b>{String(item.evidence_type ?? 'Contextual data').replace(/_/g, ' ')}</span>
               <span><b>Records available</b>{Number(item.record_count || 0).toLocaleString()}</span>
-              <span><b>Latest period</b>{item.latest_period || 'Not specified'}</span>
+              <span><b>Latest period</b>{String(item.latest_period ?? 'Not specified')}</span>
             </div>
-            <small><strong>Source:</strong> {item.source || 'Not specified'}</small>
+            <small><strong>Source:</strong> {String(item.source ?? 'Not specified')}</small>
             {item.limitations?.length > 0 && <div className="evidence-limitations">
               <b>Limitations</b>
               <ul>{item.limitations.map((limitation, j) => <li key={j}>{limitation}</li>)}</ul>
