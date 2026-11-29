@@ -40,7 +40,7 @@ app.add_middleware(
 
 class IdeaRequest(BaseModel):
     title: str = Field(min_length=2, max_length=120)
-    description: str = Field(min_length=20, max_length=5000)
+    description: str = Field(min_length=20, max_length=20000)
     language: str = Field(default='English', max_length=20)
 
 # Fixed rubric: criterion scores are 0-5; Python calculates the final score.
@@ -728,8 +728,21 @@ Percentages and financial amounts are illustrative hypotheses only, not research
             "cached": False,
             "message": "Evaluation completed and saved."
         }
+    except httpx.HTTPStatusError as exc:
+        # Include the provider's response detail so API configuration/model errors
+        # can be diagnosed without misreporting Groq as a local Ollama service.
+        try:
+            provider_error = exc.response.json()
+            detail = provider_error.get("error", {}).get("message") if isinstance(provider_error, dict) else None
+        except (ValueError, AttributeError):
+            detail = None
+        detail = detail or exc.response.text[:1200] or str(exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Groq API returned HTTP {exc.response.status_code}: {detail}"
+        ) from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach local Ollama: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"Could not connect to the Groq AI service: {exc}") from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
 

@@ -23,7 +23,8 @@ async def ask_ai(prompt: str) -> str:
             }
         ],
         "temperature": 0.15,
-        "max_completion_tokens": 2200,
+        "max_completion_tokens": 4096,
+        "include_reasoning": False,
         "response_format": {
             "type": "json_object"
         }

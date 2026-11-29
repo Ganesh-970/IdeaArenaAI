@@ -223,7 +223,7 @@ function App() {
       if (!response.ok || !data.success) throw new Error(data.error || data.detail || 'Evaluation failed')
       setProgress(10); setReport(data.evaluation as Report)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Check that the backend and Ollama are running.')
+      setError(err instanceof Error ? err.message : 'Something went wrong while contacting the AI evaluation service. Please try again.')
     } finally {
       window.clearInterval(stageTimer); setLoading(false)
     }
@@ -328,7 +328,7 @@ function App() {
         <div className="section-kicker">START YOUR EVALUATION</div><h2>Submit your <span>big idea.</span></h2><p>Describe your idea. Let the AI evaluate its potential.</p>
         <form onSubmit={submitIdea} className="idea-form">
           <label>Idea title<input required value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Smart Campus Food Delivery" /></label>
-          <label>Describe your idea<textarea required minLength={20} rows={6} value={description} onChange={e => setDescription(e.target.value)} placeholder="Explain the problem, your solution and who will use it..." /></label>
+          <label>Describe your idea<textarea required minLength={20} maxLength={20000} rows={6} value={description} onChange={e => setDescription(e.target.value)} placeholder="Explain the problem, your solution and who will use it..." /></label>
           <button className="primary-btn submit-btn" type="submit" disabled={loading}>{loading ? `AI agents debating · ${progress}/10` : 'Evaluate my idea ↗'}</button>
         </form>
 
