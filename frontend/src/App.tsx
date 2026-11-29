@@ -568,6 +568,7 @@ function ReportView({ report, title, language }: { report: Report; title: string
         <div>
           <span className="section-kicker">INDIA DATASET ANALYSIS</span>
           <h3>India Market Evidence</h3>
+          <small>Coverage area: {report.india_evidence.geography || 'India'}</small>
         </div>
         <span className="evidence-count">{report.india_evidence.datasets_matched} datasets matched</span>
       </div>
@@ -579,26 +580,38 @@ function ReportView({ report, title, language }: { report: Report; title: string
         )}</div>
       </div>
 
-      <p className="evidence-demand-line"><strong>Customer demand:</strong> {report.india_evidence.direct_market_evidence_found
-        ? 'Available in matched datasets'
-        : 'Not covered by available RBI datasets'}</p>
+      <p className="evidence-demand-line"><strong>Direct customer-demand evidence:</strong> {report.india_evidence.direct_market_evidence_found
+        ? 'Found in the matched datasets'
+        : 'Not found in the available datasets'}</p>
 
       {report.india_evidence.contextual_datasets.length > 0 ? <div className="evidence-datasets">
         <b>Matched Indian Datasets</b>
-        {report.india_evidence.contextual_datasets.map((item, i) =>
+        {[...report.india_evidence.contextual_datasets]
+          .sort((a, b) => a.matched_industry.localeCompare(b.matched_industry) || a.dataset.localeCompare(b.dataset))
+          .map((item, i) =>
           <article key={`${item.dataset}-${i}`}>
-            <strong>{item.dataset.replace(/_/g, ' ').replace(/\.csv$/i, '')}</strong>
-            <span>Industry: {item.matched_industry}</span>
+            <strong>{i + 1}. {item.dataset.replace(/_/g, ' ').replace(/\.csv$/i, '')}</strong>
             <div className="evidence-metadata">
-              <span><b>Data records</b>{item.record_count.toLocaleString()}</span>
-              <span><b>Latest data period</b>{item.latest_period || 'Not specified'}</span>
+              <span><b>Matched industry</b>{item.matched_industry || 'Not specified'}</span>
+              <span><b>Evidence type</b>{item.evidence_type?.replace(/_/g, ' ') || 'Contextual data'}</span>
+              <span><b>Records available</b>{Number(item.record_count || 0).toLocaleString()}</span>
+              <span><b>Latest period</b>{item.latest_period || 'Not specified'}</span>
             </div>
-            <small>Source: {item.source}</small>
+            <small><strong>Source:</strong> {item.source || 'Not specified'}</small>
+            {item.limitations?.length > 0 && <div className="evidence-limitations">
+              <b>Limitations</b>
+              <ul>{item.limitations.map((limitation, j) => <li key={j}>{limitation}</li>)}</ul>
+            </div>}
           </article>
         )}
       </div> : <p>No relevant Indian datasets matched this idea.</p>}
 
-      <p className="evidence-disclaimer">Note: These datasets provide economic context. They do not independently prove customer demand, willingness to pay, or market size, and are not used to change the AI score.</p>
+      {report.india_evidence.not_found_topics?.length > 0 && <div className="evidence-limitations">
+        <b>Topics with no dataset match</b>
+        <ul>{report.india_evidence.not_found_topics.map((topic, i) => <li key={i}>{topic}</li>)}</ul>
+      </div>}
+      {report.india_evidence.warning && <p className="evidence-disclaimer">{report.india_evidence.warning}</p>}
+      <p className="evidence-disclaimer">These datasets provide economic context. They do not independently prove customer demand, willingness to pay, or market size, and are not used to change the AI score.</p>
     </section>}
     <div className="report-grid">
       <section className="report-card"><h3>Customer segment mix</h3><p className="chart-note">Indicative distribution suggested by the model, not measured customer data.</p>{segments.length ? <div className="segment-chart"><div className="donut" style={{background: `conic-gradient(${segments.map((s,i,arr) => { const start = arr.slice(0,i).reduce((sum,x)=>sum+x.share_percent,0); const end = start+s.share_percent; return `${['#ff7047','#e64d2e','#f5a16f','#a84c32','#75402e'][i%5]} ${start}% ${end}%` }).join(',')})`}}/><div className="legend">{segments.map((s,i)=><div key={`${s.name}-${i}`}><i style={{background:['#ff7047','#e64d2e','#f5a16f','#a84c32','#75402e'][i%5]}}/><span>{s.name}</span><b>{s.share_percent.toFixed(0)}%</b></div>)}</div></div> : <p className="data-unavailable">A reliable customer segment distribution was not provided. Validate the percentages through customer research before displaying a mix.</p>}</section>

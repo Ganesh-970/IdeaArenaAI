@@ -550,7 +550,8 @@ def health():
 async def evaluate_idea(idea: IdeaRequest, current_user: dict = Depends(get_current_user)):
     # Normalize only whitespace/case for cache identity; preserve the original display title.
     normalized = " ".join(idea.title.casefold().split()) + "\n" + " ".join(idea.description.casefold().split()) + "\n" + idea.language.casefold().strip()
-    cache_key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    # Bump this when scoring logic changes so old cached scores are not reused.
+    cache_key = hashlib.sha256(("scoring-v2\n" + normalized).encode("utf-8")).hexdigest()
 
     cached = get_cache(cache_key)
     if cached:
@@ -574,9 +575,14 @@ Return one complete valid JSON object and no markdown.
 Do not invent market statistics, customer interviews, named competitors, citations,
 or facts that are not in the idea. If evidence is missing, explicitly say it is unknown.
 Do not give the overall score. Score each criterion from 0 to 5 using this scale:
-0 = absent or impossible to assess; 1 = very weak; 2 = weak; 3 = plausible;
-4 = strong; 5 = exceptionally well-supported by the supplied information.
-Be conservative. Do not award high scores merely because the idea sounds attractive.
+0 = criterion is genuinely not addressed at all or cannot be assessed;
+1 = extremely weak or mostly unsupported; 2 = weak or underdeveloped;
+3 = plausible but needs validation; 4 = strong; 5 = exceptionally well-supported
+by the supplied information.
+Use 0 rarely: missing detail usually deserves 1 or 2 rather than 0. Evaluate the
+actual idea fairly; do not punish a short description by assigning 0 across many
+criteria. Be conservative and do not award high scores merely because the idea
+sounds attractive.
 
 Fixed criteria:
 {rubric_text}
@@ -650,11 +656,19 @@ Percentages and financial amounts are illustrative hypotheses only, not research
                 "reason": str(reason)[:500]
             }
 
-        # Weighted percentage converted to a 0-10 score, rounded to one decimal.
-        final_score = round((weighted_total / 100) * 10, 1)
+        # Weighted percentage converted to a 0-10 score. Keep criterion ratings
+        # evidence-based, while applying a small presentation floor to avoid
+        # a zero-like overall result for an assessable early-stage idea.
+        raw_score = round((weighted_total / 100) * 10, 1)
+        final_score = max(2.0, raw_score)
         evaluation["criteria"] = normalized_criteria
         evaluation["score"] = final_score
-        evaluation["score_method"] = "Fixed weighted rubric: criterion ratings (0-5) converted to a score out of 10."
+        evaluation["score_before_minimum"] = raw_score
+        evaluation["score_method"] = (
+            "Fixed weighted rubric: criterion ratings (0-5) converted to a score "
+            "out of 10. A minimum overall score of 2.0 is applied; individual "
+            "criterion ratings remain evidence-based."
+        )
         evaluation["score_weights"] = {item["key"]: item["weight"] for item in RUBRIC}
 
         for key in ("strengths", "weaknesses", "recommendations", "workflow", "assumptions"):
