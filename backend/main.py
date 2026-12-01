@@ -15,8 +15,8 @@ import re
 from datetime import datetime, timezone
 from fastapi import Depends, Header
 from pathlib import Path
-from ai_service import ask_ai, parse_json_response
-from backend_addon.india_evidence_engine import collect_india_evidence
+import joblib
+import pandas as pd
 
 app = FastAPI(
     title="IdeaArena AI",
@@ -40,8 +40,29 @@ app.add_middleware(
 
 class IdeaRequest(BaseModel):
     title: str = Field(min_length=2, max_length=120)
-    description: str = Field(min_length=20, max_length=20000)
-    language: str = Field(default='English', max_length=20)
+    founded_year: int = Field(ge=1900, le=2026)
+    funding_rounds: int = Field(ge=0, le=100)
+    funding_total_usd: float = Field(ge=0, le=1_000_000_000_000)
+    seed: float = Field(ge=0, le=1_000_000_000_000)
+    venture: float = Field(ge=0, le=1_000_000_000_000)
+    angel: float = Field(ge=0, le=1_000_000_000_000)
+    grant: float = Field(ge=0, le=1_000_000_000_000)
+    market: str = Field(min_length=1, max_length=120)
+    category_list: str = Field(min_length=1, max_length=300)
+    country_code: str = Field(default="IND", min_length=2, max_length=3)
+
+ML_MODEL = None
+ML_MODEL_PATH = Path(os.getenv(
+    "ML_MODEL_PATH",
+    str(Path(__file__).parent / "models" / "startup_status_model.joblib")
+))
+
+def load_ml_model():
+    global ML_MODEL
+    if not ML_MODEL_PATH.is_file():
+        raise RuntimeError(f"Trained ML model file not found: {ML_MODEL_PATH}")
+    ML_MODEL = joblib.load(ML_MODEL_PATH)
+    print(f"IdeaArena ML model loaded: {ML_MODEL_PATH.name}")
 
 # Fixed rubric: criterion scores are 0-5; Python calculates the final score.
 RUBRIC = [
@@ -231,6 +252,7 @@ def _init_auth_db():
 
 @app.on_event("startup")
 def startup_auth():
+    load_ml_model()
     _init_auth_db()
 
 
@@ -544,206 +566,77 @@ def home():
 
 @app.get("/api/health")
 def health():
-    return {"status": "healthy", "model": "qwen3:4b", "scoring": "fixed-weight-rubric"}
+    return {
+        "status": "healthy" if ML_MODEL is not None else "model_not_loaded",
+        "model": "trained-startup-status-classifier",
+        "model_loaded": ML_MODEL is not None,
+        "scoring": "supervised-ML historical startup status classification"
+    }
 
 @app.post("/api/evaluate")
-async def evaluate_idea(idea: IdeaRequest, current_user: dict = Depends(get_current_user)):
-    # Normalize only whitespace/case for cache identity; preserve the original display title.
-    normalized = " ".join(idea.title.casefold().split()) + "\n" + " ".join(idea.description.casefold().split()) + "\n" + idea.language.casefold().strip()
-    # Bump this when scoring logic changes so old cached scores are not reused.
-    cache_key = hashlib.sha256(("scoring-v2\n" + normalized).encode("utf-8")).hexdigest()
+def evaluate_idea(idea: IdeaRequest, current_user: dict = Depends(get_current_user)):
+    if ML_MODEL is None:
+        raise HTTPException(status_code=503, detail="The trained ML model is not loaded.")
+
+    payload = idea.model_dump()
+    title = payload.pop("title")
+    payload["country_code"] = payload["country_code"].strip().upper()
+    payload["market"] = payload["market"].strip()
+    payload["category_list"] = payload["category_list"].strip()
+
+    # Versioned cache identity isolates the new ML classification results.
+    cache_material = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    cache_key = hashlib.sha256(
+        ("startup-status-ml-v1\\n" + title.casefold().strip() + "\\n" + cache_material).encode("utf-8")
+    ).hexdigest()
 
     cached = get_cache(cache_key)
     if cached:
-        _record_user_evaluation(current_user["id"], cache_key, idea.title, cached)
+        _record_user_evaluation(current_user["id"], cache_key, title, cached)
         return {
-            "success": True,
-            "idea": idea.title,
-            "evaluation": cached,
-            "cached": True,
-            "message": "Loaded the saved evaluation for this exact idea."
+            "success": True, "idea": title, "evaluation": cached,
+            "cached": True, "message": "Loaded the saved ML classification."
         }
 
-    rubric_text = "\n".join(
-        f'- {item["key"]}: {item["label"]} (weight {item["weight"]}%)'
-        for item in RUBRIC
-    )
-    prompt = f"""
-You are a cautious startup analyst. Assess only the idea text provided.
-Write all human-readable report content in this language: {idea.language}. Keep JSON keys and rubric keys in English.
-Return one complete valid JSON object and no markdown.
-Do not invent market statistics, customer interviews, named competitors, citations,
-or facts that are not in the idea. If evidence is missing, explicitly say it is unknown.
-Do not give the overall score. Score each criterion from 0 to 5 using this scale:
-0 = criterion is genuinely not addressed at all or cannot be assessed;
-1 = extremely weak or mostly unsupported; 2 = weak or underdeveloped;
-3 = plausible but needs validation; 4 = strong; 5 = exceptionally well-supported
-by the supplied information.
-Use 0 rarely: missing detail usually deserves 1 or 2 rather than 0. Evaluate the
-actual idea fairly; do not punish a short description by assigning 0 across many
-criteria. Be conservative and do not award high scores merely because the idea
-sounds attractive.
-
-Fixed criteria:
-{rubric_text}
-
-Idea title: {idea.title}
-Idea description: {idea.description}
-
-Return exactly this structure:
-{{
-  "criteria": {{
-    "problem_clarity": {{"score": 0, "reason": "brief evidence-based reason"}},
-    "market_opportunity": {{"score": 0, "reason": "brief reason; state unknowns"}},
-    "customer_value": {{"score": 0, "reason": "brief reason"}},
-    "technical_feasibility": {{"score": 0, "reason": "brief reason"}},
-    "business_model": {{"score": 0, "reason": "brief reason"}},
-    "differentiation": {{"score": 0, "reason": "brief reason; do not invent competitors"}},
-    "scalability": {{"score": 0, "reason": "brief reason"}}
-  }},
-  "market_potential": "Low / Medium / High with reason",
-  "market_demand": "Plausible demand and what must be validated",
-  "confidence": "Low / Medium / High",
-  "strengths": ["up to 3 concise points"],
-  "weaknesses": ["up to 3 concise points"],
-  "customer_segments": [{{"name":"Customer group","share_percent":50,"note":"hypothesis, not measured share"}}],
-  "financial_estimates": [
-    {{"label":"Illustrative monthly revenue (INR)","amount":0,"kind":"revenue"}},
-    {{"label":"Illustrative monthly costs (INR)","amount":0,"kind":"cost"}}
-  ],
-  "recommendations": ["up to 4 practical next steps"],
-  "workflow": ["3 to 5 short stages"],
-  "verdict": "Balanced 2-4 sentence verdict",
-  "assumptions": ["key assumptions that require validation"]
-}}
-All criterion scores must be whole numbers from 0 to 5.
-For customer_segments, provide at least two plausible segments only when the idea text supports them;
-shares must add to 100. If a defensible distribution cannot be proposed, return an empty array.
-For financial_estimates, do not use zero as a placeholder. Return positive illustrative amounts only
-when there are enough stated assumptions to estimate them; otherwise return an empty array.
-Percentages and financial amounts are illustrative hypotheses only, not researched or verified.
-"""
     try:
-        raw = await ask_ai(prompt)
-        try:
-            evaluation = parse_json_response(raw)
-        except (ValueError, json.JSONDecodeError):
-            repair_prompt = (
-                "Repair this into valid JSON matching the schema in the previous request. "
-                "Preserve meaning, do not add facts. Return only JSON:\n" + raw[:10000]
-            )
-            evaluation = parse_json_response(await ask_ai(repair_prompt))
-
-        criteria = evaluation.get("criteria")
-        if not isinstance(criteria, dict):
-            raise ValueError("The AI did not return the required criterion-by-criterion scores.")
-
-        weighted_total = 0.0
-        normalized_criteria = {}
-        for item in RUBRIC:
-            entry = criteria.get(item["key"], {})
-            try:
-                score = int(round(float(entry.get("score", 0))))
-            except (TypeError, ValueError, AttributeError):
-                score = 0
-            score = max(0, min(5, score))
-            reason = entry.get("reason", "Insufficient explanation provided.") if isinstance(entry, dict) else "Insufficient explanation provided."
-            weighted_total += (score / 5) * item["weight"]
-            normalized_criteria[item["key"]] = {
-                "label": item["label"],
-                "weight": item["weight"],
-                "score": score,
-                "reason": str(reason)[:500]
+        features = pd.DataFrame([payload], columns=[
+            "founded_year", "funding_rounds", "funding_total_usd",
+            "seed", "venture", "angel", "grant", "market",
+            "category_list", "country_code"
+        ])
+        predicted = str(ML_MODEL.predict(features)[0])
+        probabilities = {}
+        if hasattr(ML_MODEL, "predict_proba"):
+            raw_probabilities = ML_MODEL.predict_proba(features)[0]
+            probabilities = {
+                str(label): round(float(value), 4)
+                for label, value in zip(ML_MODEL.classes_, raw_probabilities)
             }
 
-        # Weighted percentage converted to a 0-10 score. Keep criterion ratings
-        # evidence-based, while applying a small presentation floor to avoid
-        # a zero-like overall result for an assessable early-stage idea.
-        raw_score = round((weighted_total / 100) * 10, 1)
-        final_score = max(2.0, raw_score)
-        evaluation["criteria"] = normalized_criteria
-        evaluation["score"] = final_score
-        evaluation["score_before_minimum"] = raw_score
-        evaluation["score_method"] = (
-            "Fixed weighted rubric: criterion ratings (0-5) converted to a score "
-            "out of 10. A minimum overall score of 2.0 is applied; individual "
-            "criterion ratings remain evidence-based."
-        )
-        evaluation["score_weights"] = {item["key"]: item["weight"] for item in RUBRIC}
-
-        for key in ("strengths", "weaknesses", "recommendations", "workflow", "assumptions"):
-            if not isinstance(evaluation.get(key), list):
-                evaluation[key] = []
-        for key in ("customer_segments", "financial_estimates"):
-            if not isinstance(evaluation.get(key), list):
-                evaluation[key] = []
-
-        clean_estimates = []
-        for item in evaluation["financial_estimates"]:
-            if not isinstance(item, dict):
-                continue
-            try:
-                amount = float(item.get("amount"))
-            except (TypeError, ValueError):
-                continue
-            if amount <= 0 or item.get("kind") not in ("revenue", "cost"):
-                continue
-            item["amount"] = amount
-            clean_estimates.append(item)
-        evaluation["financial_estimates"] = clean_estimates
-
-        clean_segments = []
-        for item in evaluation["customer_segments"]:
-            if not isinstance(item, dict) or not str(item.get("name", "")).strip():
-                continue
-            try:
-                share = float(item.get("share_percent"))
-            except (TypeError, ValueError):
-                continue
-            if share > 0:
-                item["share_percent"] = share
-                clean_segments.append(item)
-        segment_total = sum(item["share_percent"] for item in clean_segments)
-        if len(clean_segments) < 2 or segment_total <= 0:
-            evaluation["customer_segments"] = []
-        else:
-            for item in clean_segments:
-                item["share_percent"] = round(item["share_percent"] / segment_total * 100, 1)
-            evaluation["customer_segments"] = clean_segments
-
-        data_dir = Path(__file__).parent / "data" / "raw"
-        india_evidence = collect_india_evidence(
-            str(data_dir),
-            idea.title + " " + idea.description
-        )
-        evaluation["india_evidence"] = india_evidence
-
-        result = evaluation
-        save_cache(cache_key, idea.title, result)
-        _record_user_evaluation(current_user["id"], cache_key, idea.title, result)
-        return {
-            "success": True,
-            "idea": idea.title,
-            "evaluation": result,
-            "cached": False,
-            "message": "Evaluation completed and saved."
+        evaluation = {
+            "predicted_status": predicted,
+            "class_probabilities": probabilities,
+            "model_type": "Logistic Regression classification pipeline",
+            "training_dataset": "Crunchbase historical startup records",
+            "interpretation": (
+                "This result classifies a company using patterns learned from historical "
+                "startup records. It does not predict whether a new business idea will succeed."
+            ),
+            "limitations": [
+                "The model was trained to classify historical company status (operating, acquired or closed), not to evaluate the future success of a proposed idea.",
+                "Input funding values and other fields must be accurate and comparable to the training data.",
+                "The class probability scores are model outputs, not verified probabilities of business success.",
+                "The dataset is imbalanced, so minority-class predictions require particular caution."
+            ],
+            "input_summary": payload
         }
-    except httpx.HTTPStatusError as exc:
-        # Include the provider's response detail so API configuration/model errors
-        # can be diagnosed without misreporting Groq as a local Ollama service.
-        try:
-            provider_error = exc.response.json()
-            detail = provider_error.get("error", {}).get("message") if isinstance(provider_error, dict) else None
-        except (ValueError, AttributeError):
-            detail = None
-        detail = detail or exc.response.text[:1200] or str(exc)
-        raise HTTPException(
-            status_code=502,
-            detail=f"Groq API returned HTTP {exc.response.status_code}: {detail}"
-        ) from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Could not connect to the Groq AI service: {exc}") from exc
+        save_cache(cache_key, title, evaluation)
+        _record_user_evaluation(current_user["id"], cache_key, title, evaluation)
+        return {
+            "success": True, "idea": title, "evaluation": evaluation,
+            "cached": False, "message": "ML classification completed and saved."
+        }
+    except HTTPException:
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
-
-
+        raise HTTPException(status_code=500, detail=f"ML prediction failed: {type(exc).__name__}: {exc}") from exc
