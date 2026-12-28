@@ -26,6 +26,17 @@
 
 ---
 
+## Product Demo (20s)
+
+<div align="center">
+  <a href="./assets/ideaarena-demo.mp4">
+    <img src="./assets/ideaarena-demo.gif" alt="IdeaArena AI — 20-Second Animated Demo" width="100%" />
+  </a>
+  <p><sub><a href="./assets/ideaarena-demo.mp4"><strong>Watch / Download Full HD MP4 (1280×720 · 30fps · 20s)</strong></a></sub></p>
+</div>
+
+---
+
 ## Overview
 
 **IdeaArena AI** helps founders, students, and product builders stress-test raw business or product concepts before committing time and capital. Submit an idea title and description, and the backend produces a structured JSON assessment scored deterministically across a fixed 7-criterion rubric — enriched with real macroeconomic context from World Bank India and RBI DBIE datasets rather than fabricated statistics.
