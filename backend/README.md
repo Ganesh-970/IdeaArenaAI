@@ -1,6 +1,6 @@
 # IdeaArena AI — Backend
 
-FastAPI backend powering **IdeaArena AI**: structured rubric-based idea evaluation, Groq LLM integration, PostgreSQL persistence/caching, authentication, and India macroeconomic contextual evidence.
+FastAPI backend powering **IdeaArena AI**: structured rubric-based idea evaluation, Groq LLM integration, Cloudflare D1 persistence/caching (free plan, no inactivity pause), authentication, and India macroeconomic contextual evidence.
 
 > [Back to main README](../README.md)
 
@@ -8,8 +8,8 @@ FastAPI backend powering **IdeaArena AI**: structured rubric-based idea evaluati
 
 - **FastAPI** `0.162.0` & **Uvicorn** `0.54.0`
 - **Pydantic** `2.14.3` for request validation
-- **HTTPX** `0.28.1` for async Groq API requests
-- **PostgreSQL** via `psycopg[binary]` `3.2.10`
+- **HTTPX** `0.28.1` for async Groq API requests and Cloudflare D1 REST API queries
+- **Cloudflare D1** (serverless SQLite on the free plan — never pauses after inactivity)
 
 ## Setup & Run
 
@@ -35,7 +35,9 @@ uvicorn main:app --reload
 
 | Variable | Required | Purpose |
 | :--- | :---: | :--- |
-| `DATABASE_URL` | Yes | PostgreSQL connection URL (required at startup) |
+| `CLOUDFLARE_ACCOUNT_ID` | Yes | Cloudflare Account ID for D1 |
+| `CLOUDFLARE_D1_DATABASE_ID` | Yes | Cloudflare D1 database UUID |
+| `CLOUDFLARE_API_TOKEN` | Yes | Cloudflare API token scoped to `Account > D1 > Edit` |
 | `GROQ_API_KEY` | Yes | Groq API key for `openai/gpt-oss-20b` (`ai_service.py`) |
 | `IDEAARENA_SECRET_KEY` | Recommended | Signing key for auth tokens |
 | `IDEAARENA_ADMIN_EMAIL` | Optional | Bootstraps an `ADMIN` user on startup |
@@ -45,12 +47,21 @@ uvicorn main:app --reload
 
 ## Database Schema
 
-Created automatically on startup in PostgreSQL (`main.py`):
+Created automatically on startup in Cloudflare D1 (`main.py` via `d1_db.py`):
 
 - `users` — registered accounts (`USER` / `ADMIN` roles)
 - `evaluations` — SHA-256 cached evaluation JSON payloads (`scoring-v2`)
 - `user_evaluations` — links users to their saved evaluation history
 - `password_reset_codes` — hashed OTP reset codes with expiration timestamps
+
+### Migrating Existing Data from Supabase
+
+Use `scripts/migrate_supabase_to_d1.py` (read-only on Supabase, idempotent on D1):
+
+```bash
+pip install "psycopg[binary]"
+python scripts/migrate_supabase_to_d1.py --from-postgres --backup supabase_backup.json
+```
 
 ## Core Modules
 

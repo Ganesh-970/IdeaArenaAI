@@ -11,7 +11,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-psycopg3-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Cloudflare D1](https://img.shields.io/badge/Cloudflare_D1-SQLite-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/d1/)
 
 <p>
   <a href="https://idea-arena-ai.vercel.app"><strong>Live App</strong></a> ·
@@ -22,6 +22,17 @@
   <a href="#api-reference">API Reference</a>
 </p>
 
+</div>
+
+---
+
+## Product Demo (20s)
+
+<div align="center">
+  <a href="./assets/ideaarena-demo.mp4">
+    <img src="./assets/ideaarena-demo.gif" alt="IdeaArena AI — 20-Second Animated Demo" width="100%" />
+  </a>
+  <p><sub><a href="./assets/ideaarena-demo.mp4"><strong>Watch / Download Full HD MP4 (1280×720 · 30fps · 20s)</strong></a></sub></p>
 </div>
 
 ---
@@ -42,7 +53,7 @@ It also includes user authentication, evaluation history, deterministic SHA-256 
 - **Groq-Powered Structured JSON AI** — Calls `openai/gpt-oss-20b` via Groq (`backend/ai_service.py`) with JSON sanitization, repair, and validation.
 - **Multilingual Experience** — Interface and AI-generated evaluation reports support **English**, **Hindi**, **Tamil**, and **Telugu**.
 - **Auth, Roles & History** — Standard-library password hashing & signed tokens, `USER` / `ADMIN` role separation, OTP-based password reset via Apps Script webhook, and per-user evaluation history.
-- **Smart Caching** — Normalized SHA-256 cache keys (`scoring-v2`) persisted in PostgreSQL to return instant results for repeated ideas.
+- **Smart Caching** — Normalized SHA-256 cache keys (`scoring-v2`) persisted in Cloudflare D1 to return instant results for repeated ideas.
 - **Installable PWA Frontend** — Built with React 19, Vite 8, Tailwind CSS 4, Framer Motion, WebGL animated gradient effects, service worker (`sw.js`), and native install prompt support.
 
 ---
@@ -54,7 +65,7 @@ flowchart LR
     U["User Browser / PWA"] -->|"HTTPS / REST"| FE["Frontend (React 19 + Vite + Tailwind)"]
     FE -->|"VITE_API_URL"| BE["Backend API (FastAPI)"]
     BE -->|"Structured JSON Prompt"| AI["Groq API (openai/gpt-oss-20b)"]
-    BE -->|"Auth, History & Cache"| DB[("PostgreSQL (psycopg3)")]
+    BE -->|"Auth, History & Cache"| DB[("Cloudflare D1 (SQLite)")]
     BE -->|"Contextual Macro Data"| EV["India Evidence Engine"]
     EV --> WB["World Bank WDI CSVs (29)"]
     EV --> RBI["RBI DBIE Datasets"]
@@ -106,7 +117,7 @@ Every idea is scored `0–5` on each criterion, and Python computes the final we
 | Layer | Technologies |
 | :--- | :--- |
 | **Frontend** | React 19, TypeScript 6, Vite 8, Tailwind CSS 4, Framer Motion, WebGL Shader Background, PWA (`sw.js`, `manifest.webmanifest`) |
-| **Backend** | Python, FastAPI, Uvicorn, Pydantic v2, HTTPX, PostgreSQL (`psycopg[binary]` v3) |
+| **Backend** | Python, FastAPI, Uvicorn, Pydantic v2, HTTPX, Cloudflare D1 (serverless SQLite) |
 | **AI & Data** | Groq Chat Completions API (`openai/gpt-oss-20b`), World Bank WDI (29 India indicators, 2000–2025), RBI DBIE datasets |
 | **Deployment** | Frontend hosted on [Vercel](https://idea-arena-ai.vercel.app) |
 
@@ -155,7 +166,7 @@ IdeaArenaAI/
 
 - **Python 3.11+**
 - **Node.js 20+** and `npm`
-- **PostgreSQL** database URL
+- **Cloudflare D1** free-plan database (account ID, database ID, and API token)
 - **Groq API key**
 
 ### 1. Backend Setup
@@ -198,7 +209,9 @@ Frontend runs at `http://localhost:5173`. See [`frontend/README.md`](./frontend/
 
 | Variable | Required | Description |
 | :--- | :---: | :--- |
-| `DATABASE_URL` | Yes | PostgreSQL connection string used by `psycopg` |
+| `CLOUDFLARE_ACCOUNT_ID` | Yes | Cloudflare Account ID for D1 |
+| `CLOUDFLARE_D1_DATABASE_ID` | Yes | Cloudflare D1 database UUID |
+| `CLOUDFLARE_API_TOKEN` | Yes | Cloudflare API token with `Account > D1 > Edit` |
 | `GROQ_API_KEY` | Yes | API key for Groq Chat Completions (`openai/gpt-oss-20b`) |
 | `IDEAARENA_SECRET_KEY` | Recommended | Secret key for signing auth tokens |
 | `IDEAARENA_ADMIN_EMAIL` | Optional | Bootstraps an `ADMIN` account on startup |
